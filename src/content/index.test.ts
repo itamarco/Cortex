@@ -1,13 +1,13 @@
 // Best-effort integration tests for the content-script entry point (src/content/index.ts).
 //
 // The module is a singleton driven entirely by side effects: importing it mounts the real
-// DockPanel on a PR page and wires its callbacks to ask()/post()/guard logic. We drive it the
+// DockPanel on a PR page and wires its callbacks to ask()/guard logic. We drive it the
 // way the user does — through the dock's real shadow-DOM controls — and assert on observable
 // behaviour: the streamed answer text, error rows, GitHub message payloads, and the guard
 // messages shown when there's no PR or no selection.
 //
 // Network/SDK never runs: chrome.runtime.connect returns a fake port we drive by hand, and
-// chrome.runtime.sendMessage is a vi.fn() returning canned GithubResult/TestGapsResult shapes.
+// chrome.runtime.sendMessage is a vi.fn().
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PORT_NAME } from '../shared/messages'
@@ -178,7 +178,7 @@ describe('ASK streaming over the port', () => {
     port.emit({ type: 'DONE', id })
 
     expect(port.disconnect).toHaveBeenCalledTimes(1)
-    // The committed answer is still shown, and the "Use as comment" actions appear.
+    // The committed answer is still shown, and the Copy action appears.
     expect(answerText()).toContain('Final answer.')
     expect((q('.answer-actions') as HTMLElement).hidden).toBe(false)
     // The question is committed as a finalized turn (the "You" question div).
@@ -323,124 +323,75 @@ describe('guards: no PR page', () => {
   })
 })
 
-describe('guards: no selection', () => {
-  it('Ask with no remembered diff selection shows the "select some code" guard, opens no port', async () => {
+describe('no selection → the question is about the whole PR', () => {
+  it('Ask with no selection sends mode=summary with PR context only', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    // No seedSelection → lastSelection is null.
-    ask('Why?')
-
-    expect(q('.status-row.error .msg').textContent).toBe('Select some code in the diff first, then ask.')
-    expect((globalThis as any).chrome.runtime.connect).not.toHaveBeenCalled()
-  })
-
-  it('Suggest with no selection shows the suggest-specific guard', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    q<HTMLButtonElement>('.btn.suggest').click()
-
-    expect(q('.status-row.error .msg').textContent).toBe('Select the code to replace in the diff first.')
-    expect((globalThis as any).chrome.runtime.connect).not.toHaveBeenCalled()
-  })
-
-  it('Post with no selection shows the "select a diff line" guard via postFailed', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'looks good'
-    q<HTMLButtonElement>('.btn.post').click()
-
-    expect(q('.status-row.error .msg').textContent).toBe('Select a diff line first.')
-    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('Add-to-review with no selection flashes the tray and adds nothing', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'nit'
-    q<HTMLButtonElement>('.btn.addreview').click()
-
-    expect(q('.tray-status').textContent).toContain('Select a diff line first.')
-    // The pending-review panel stays hidden (nothing was added).
-    expect((q('.review-panel') as HTMLElement).hidden).toBe(true)
-  })
-})
-
-describe('whole-PR asks need no selection', () => {
-  it('Summarize opens a port with mode=summary and no file/selection context', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    q<HTMLButtonElement>('.btn.summarize').click()
+    ask('What does this PR change?')
 
     const sent = lastPort().postMessage.mock.calls[0][0]
+    expect(sent.request.question).toBe('What does this PR change?')
     expect(sent.request.mode).toBe('summary')
     expect(sent.request.context).toMatchObject({ repo: 'octo/repo', prNumber: 42 })
     expect(sent.request.context.file).toBeUndefined()
+    expect(sent.request.context.selectedCode).toBeUndefined()
   })
 
-  it('Review opens a port with mode=review and the general lens instruction', async () => {
+  it('the thread labels a whole-PR question "about whole PR"', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    q<HTMLButtonElement>('.btn.review').click()
-
-    const sent = lastPort().postMessage.mock.calls[0][0]
-    expect(sent.request.mode).toBe('review')
-    expect(sent.request.question).toContain('Review this entire pull request')
+    ask('Overall risk?')
+    expect(q('.turn-q .turn-ref').textContent).toBe('about whole PR')
   })
 
-  it('Review through the Security lens appends the security scope clause', async () => {
+  it('a selection-scoped ask is not mode=summary and is labelled with the selection', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    const lens = q<HTMLSelectElement>('select.lens')
-    lens.value = 'security'
-    q<HTMLButtonElement>('.btn.review').click()
+    seedSelection({ file: 'src/a.ts', lineRange: [3, 4], selectedCode: 'y', anchor: { line: 4, side: 'RIGHT' } })
+    ask('Why?')
 
     const sent = lastPort().postMessage.mock.calls[0][0]
-    expect(sent.request.question.toLowerCase()).toContain('scope this review specifically to security')
-    expect(sent.request.question).toContain('SSRF')
+    expect(sent.request.mode).toBeUndefined()
+    expect(q('.turn-q .turn-ref').textContent).toBe('about src/a.ts :3-4')
+  })
+
+  it('clearing the selection (✕) switches the next ask back to the whole PR', async () => {
+    setUrl(PR_URL)
+    await bootContentScript()
+    seedSelection({ file: 'src/a.ts', lineRange: [1, 1], selectedCode: 'x', anchor: { line: 1, side: 'RIGHT' } })
+    q<HTMLButtonElement>('.sel-clear').click()
+    ask('And now?')
+
+    const sent = lastPort().postMessage.mock.calls[0][0]
+    expect(sent.request.mode).toBe('summary')
+    expect(sent.request.context.selectedCode).toBeUndefined()
   })
 })
 
-describe('deterministic ops via sendMessage (no LLM)', () => {
-  it('Test gaps renders the returned report and finishes the answer', async () => {
+describe('"Where to start?" quick action', () => {
+  it('sends the reading-order instruction as a whole-PR ask and shows a short label', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: true, report: 'No test gaps found.' }),
-    )
-    q<HTMLButtonElement>('.btn.testgaps').click()
-    await flushMicrotasks()
+    q<HTMLButtonElement>('.btn.start').click()
 
-    const sent = (globalThis as any).chrome.runtime.sendMessage.mock.calls[0][0]
-    expect(sent).toMatchObject({ type: 'GH_TEST_GAPS', repo: 'octo/repo', prNumber: 42 })
-    expect(answerText()).toContain('No test gaps found.')
+    const sent = lastPort().postMessage.mock.calls[0][0]
+    expect(sent.request.mode).toBe('summary')
+    expect(sent.request.question).toContain('**Reading order**')
+    expect(sent.request.context.file).toBeUndefined()
+    expect(q('.turn-q').textContent).toContain('Where to start?')
+    expect(q('.turn-q').textContent).not.toContain('Reading order')
   })
 
-  it('Test gaps surfaces the background error when ok is false', async () => {
+  it('ignores clicks while an answer is streaming', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: false, error: 'could not read file list' }),
-    )
-    q<HTMLButtonElement>('.btn.testgaps').click()
-    await flushMicrotasks()
-
-    expect(q('.status-row.error .msg').textContent).toBe('could not read file list')
+    q<HTMLButtonElement>('.btn.start').click()
+    q<HTMLButtonElement>('.btn.start').click()
+    expect(ports).toHaveLength(1)
   })
+})
 
-  it('Overview sends GH_PR_OVERVIEW and shows a thrown error message', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() => Promise.reject(new Error('network down')))
-    q<HTMLButtonElement>('.btn.overview').click()
-    await flushMicrotasks()
-
-    const sent = (globalThis as any).chrome.runtime.sendMessage.mock.calls[0][0]
-    expect(sent.type).toBe('GH_PR_OVERVIEW')
-    expect(q('.status-row.error .msg').textContent).toBe('network down')
-  })
-
+describe('help', () => {
   it('Help sends an OPEN_HELP message to the background', async () => {
     setUrl(PR_URL)
     await bootContentScript()
@@ -451,166 +402,13 @@ describe('deterministic ops via sendMessage (no LLM)', () => {
   })
 })
 
-describe('post comment confirm → write flow', () => {
-  it('Post with a valid selection requires confirm, then sends GH_POST_COMMENT and shows the URL', async () => {
+describe('selection block', () => {
+  it('a captured diff selection shows the file/lines and the code in the sidebar', async () => {
     setUrl(PR_URL)
     await bootContentScript()
-    seedSelection({
-      file: 'src/a.ts',
-      lineRange: [5, 5],
-      selectedCode: 'const x = 1',
-      anchor: { line: 5, side: 'RIGHT' },
-    })
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: true, url: 'https://github.com/octo/repo/pull/42#discussion_r1', commentId: 99 }),
-    )
+    expect(q<HTMLElement>('.sel').hidden).toBe(true)
+    expect(q<HTMLElement>('.no-sel').hidden).toBe(false)
 
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'Please rename this.'
-    q<HTMLButtonElement>('.btn.post').click()
-
-    // Nothing is written until the reviewer confirms the public write.
-    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled()
-    const confirmBtn = q<HTMLButtonElement>('.post-status .mini.go')
-    expect(q('.post-status .where').textContent).toContain('octo/repo')
-    confirmBtn.click()
-    await flushMicrotasks()
-
-    const sent = (globalThis as any).chrome.runtime.sendMessage.mock.calls[0][0]
-    expect(sent).toMatchObject({
-      type: 'GH_POST_COMMENT',
-      repo: 'octo/repo',
-      prNumber: 42,
-      body: 'Please rename this.',
-      path: 'src/a.ts',
-      line: 5,
-      side: 'RIGHT',
-    })
-    expect(q('.status-row.ok a').getAttribute('href')).toBe(
-      'https://github.com/octo/repo/pull/42#discussion_r1',
-    )
-  })
-
-  it('Cancelling the confirm backs out without writing', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({
-      file: 'src/a.ts',
-      lineRange: [5, 5],
-      selectedCode: 'x',
-      anchor: { line: 5, side: 'RIGHT' },
-    })
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'hi'
-    q<HTMLButtonElement>('.btn.post').click()
-
-    // Click "Cancel" (the non-go mini button).
-    const minis = dockRoot().querySelectorAll('.post-status .mini')
-    const cancel = Array.from(minis).find((b) => !b.classList.contains('go')) as HTMLButtonElement
-    cancel.click()
-
-    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled()
-    expect(dockRoot().querySelector('.post-status .mini')).toBeNull()
-  })
-
-  it('A failed post surfaces the error from the background result', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({
-      file: 'src/a.ts',
-      lineRange: [5, 5],
-      selectedCode: 'x',
-      anchor: { line: 5, side: 'RIGHT' },
-    })
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: false, error: 'You are not a collaborator.' }),
-    )
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'comment'
-    q<HTMLButtonElement>('.btn.post').click()
-    q<HTMLButtonElement>('.post-status .mini.go').click()
-    await flushMicrotasks()
-
-    expect(q('.status-row.error .msg').textContent).toBe('You are not a collaborator.')
-  })
-})
-
-describe('submit batch review', () => {
-  it('Add-to-review then Submit (Approve) confirms and sends GH_SUBMIT_REVIEW', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({
-      file: 'src/a.ts',
-      lineRange: [3, 3],
-      selectedCode: 'y',
-      anchor: { line: 3, side: 'RIGHT' },
-    })
-
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'consider renaming'
-    q<HTMLButtonElement>('.btn.addreview').click()
-
-    // The pending-review panel becomes visible with one comment.
-    expect((q('.review-panel') as HTMLElement).hidden).toBe(false)
-    expect(q('.review-count').textContent).toBe('1')
-
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: true, url: 'https://github.com/octo/repo/pull/42#pullrequestreview-1' }),
-    )
-    // Approve needs no overall body.
-    q<HTMLSelectElement>('select.verdict').value = 'APPROVE'
-    q<HTMLButtonElement>('.review-submit-btn').click()
-    // Confirm the public write.
-    q<HTMLButtonElement>('.review-status .mini.go').click()
-    await flushMicrotasks()
-
-    const sent = (globalThis as any).chrome.runtime.sendMessage.mock.calls[0][0]
-    expect(sent).toMatchObject({
-      type: 'GH_SUBMIT_REVIEW',
-      repo: 'octo/repo',
-      prNumber: 42,
-      event: 'APPROVE',
-    })
-    expect(sent.comments).toHaveLength(1)
-    expect(sent.comments[0]).toMatchObject({ path: 'src/a.ts', line: 3, body: 'consider renaming' })
-  })
-
-  it('Submit with no pending comments shows the "add at least one comment" guard', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    // Review panel is hidden when empty; the submit button is still in the DOM though hidden.
-    q<HTMLButtonElement>('.review-submit-btn').click()
-
-    expect(q('.review-status.error').textContent).toContain('Add at least one comment')
-    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('A COMMENT verdict with no overall summary is rejected before any write', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({
-      file: 'src/a.ts',
-      lineRange: [3, 3],
-      selectedCode: 'y',
-      anchor: { line: 3, side: 'RIGHT' },
-    })
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'a finding'
-    q<HTMLButtonElement>('.btn.addreview').click()
-
-    q<HTMLSelectElement>('select.verdict').value = 'COMMENT'
-    // No summary typed.
-    q<HTMLButtonElement>('.review-submit-btn').click()
-
-    expect(q('.review-status.error').textContent).toMatch(/overall summary/i)
-    expect((globalThis as any).chrome.runtime.sendMessage).not.toHaveBeenCalled()
-  })
-})
-
-describe('selection chip', () => {
-  it('a captured diff selection updates the header chip label', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
     seedSelection({
       file: 'src/feature.ts',
       lineRange: [8, 12],
@@ -618,121 +416,10 @@ describe('selection chip', () => {
       anchor: { line: 12, side: 'RIGHT' },
     })
 
-    const chip = q<HTMLElement>('.chip')
-    expect(chip.hidden).toBe(false)
-    expect(q('.chip .label').textContent).toBe('src/feature.ts :8-12')
-  })
-})
-
-// ── ADVERSARIAL: gaps the original suite left open ─────────────────────────────
-// The author's 30 tests only exercise single-line posts, never the Undo/delete
-// write, and never assert META is cleared between asks. These close those holes.
-
-describe('Suggest with a valid selection (happy-path payload)', () => {
-  it('sends the suggestion instruction with the selection context, not the general ask', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({ file: 'src/a.ts', lineRange: [4, 6], selectedCode: 'old()', anchor: { line: 6, side: 'RIGHT' } })
-
-    q<HTMLButtonElement>('.btn.suggest').click()
-
-    const sent = lastPort().postMessage.mock.calls[0][0]
-    expect(sent.type).toBe('ASK')
-    // It is the dedicated suggestion instruction, not a free-form question.
-    expect(sent.request.question).toContain('GitHub suggestion block')
-    expect(sent.request.question).toContain('suggestion')
-    // Selection context still rides along (file + range), and there is no whole-PR mode.
-    expect(sent.request.context).toMatchObject({ repo: 'octo/repo', prNumber: 42, file: 'src/a.ts', lineRange: [4, 6] })
-    expect(sent.request.mode).toBeUndefined()
-  })
-})
-
-describe('multi-line post anchor (startLine/startSide are wired through)', () => {
-  it('a 5–8 selection posts startLine=5 line=8 and labels the range in the confirm', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    // Range spans two distinct lines → reviewTarget produces a startLine.
-    seedSelection({ file: 'src/a.ts', lineRange: [5, 8], selectedCode: 'block', anchor: { line: 8, side: 'RIGHT' } })
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() =>
-      Promise.resolve({ ok: true, url: 'https://github.com/octo/repo/pull/42#discussion_r2', commentId: 7 }),
-    )
-
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'spans the block'
-    q<HTMLButtonElement>('.btn.post').click()
-
-    // The confirm shows the multi-line range, not a single line.
-    expect(q('.post-status .where').textContent).toContain('src/a.ts:5-8')
-    q<HTMLButtonElement>('.post-status .mini.go').click()
-    await flushMicrotasks()
-
-    const sent = (globalThis as any).chrome.runtime.sendMessage.mock.calls[0][0]
-    expect(sent).toMatchObject({
-      type: 'GH_POST_COMMENT',
-      path: 'src/a.ts',
-      line: 8,
-      side: 'RIGHT',
-      startLine: 5,
-      startSide: 'RIGHT',
-    })
-  })
-})
-
-describe('Undo a just-posted comment (the post-then-Undo window)', () => {
-  it('Undo sends GH_DELETE_COMMENT with the returned id, then restores the retracted text', async () => {
-    vi.useFakeTimers() // postDone arms a 10s timer; freeze it so the Undo button survives
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({ file: 'src/a.ts', lineRange: [5, 5], selectedCode: 'x', anchor: { line: 5, side: 'RIGHT' } })
-
-    // First call posts (returns commentId 99); second call is the delete.
-    const send = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, url: 'https://github.com/octo/repo/pull/42#discussion_r1', commentId: 99 })
-      .mockResolvedValueOnce({ ok: true })
-    ;(globalThis as any).chrome.runtime.sendMessage = send
-
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'Please rename this.'
-    q<HTMLButtonElement>('.btn.post').click()
-    q<HTMLButtonElement>('.post-status .mini.go').click()
-    await flushMicrotasks() // settle the post
-
-    // The success row exposes an Undo button (within the 10s window).
-    const undoBtn = q<HTMLButtonElement>('.status-row.ok .undo')
-    undoBtn.click()
-    await flushMicrotasks() // settle the delete
-
-    expect(send).toHaveBeenCalledTimes(2)
-    expect(send.mock.calls[1][0]).toMatchObject({ type: 'GH_DELETE_COMMENT', repo: 'octo/repo', commentId: 99 })
-    // The retracted text is restored to the composer so the reviewer can fix + re-post.
-    expect(q<HTMLTextAreaElement>('.composer textarea').value).toBe('Please rename this.')
-    // And the row reflects the retraction (no longer an "ok" posted row).
-    expect(dockRoot().querySelector('.status-row.ok')).toBeNull()
-  })
-
-  it('a failed Undo surfaces the delete error and does not restore the draft silently', async () => {
-    vi.useFakeTimers()
-    setUrl(PR_URL)
-    await bootContentScript()
-    seedSelection({ file: 'src/a.ts', lineRange: [5, 5], selectedCode: 'x', anchor: { line: 5, side: 'RIGHT' } })
-
-    const send = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, url: 'https://x', commentId: 5 })
-      .mockResolvedValueOnce({ ok: false, error: 'already deleted' })
-    ;(globalThis as any).chrome.runtime.sendMessage = send
-
-    const input = q<HTMLTextAreaElement>('.composer textarea')
-    input.value = 'oops'
-    q<HTMLButtonElement>('.btn.post').click()
-    q<HTMLButtonElement>('.post-status .mini.go').click()
-    await flushMicrotasks()
-
-    q<HTMLButtonElement>('.status-row.ok .undo').click()
-    await flushMicrotasks()
-
-    expect(q('.status-row.error .msg').textContent).toBe('already deleted')
+    expect(q<HTMLElement>('.sel').hidden).toBe(false)
+    expect(q<HTMLElement>('.no-sel').hidden).toBe(true)
+    expect(q('.sel-label').textContent).toBe('src/feature.ts :8-12')
+    expect(q('.sel-code').textContent).toContain('block')
   })
 })
 
@@ -767,18 +454,6 @@ describe('redaction notice lifecycle', () => {
     port.emit({ type: 'META', id, redactedSecrets: 0 })
 
     expect(q<HTMLElement>('.redaction-notice').hidden).toBe(true)
-  })
-})
-
-describe('Overview/TestGaps null-result fallthrough', () => {
-  it('Overview with ok:true but no report shows the generic fallback error', async () => {
-    setUrl(PR_URL)
-    await bootContentScript()
-    ;(globalThis as any).chrome.runtime.sendMessage = vi.fn(() => Promise.resolve({ ok: true }))
-    q<HTMLButtonElement>('.btn.overview').click()
-    await flushMicrotasks()
-
-    expect(q('.status-row.error .msg').textContent).toBe('Could not read the PR file list.')
   })
 })
 

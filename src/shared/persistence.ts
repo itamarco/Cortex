@@ -9,7 +9,11 @@
 import type { ChatMessage, DraftComment } from './types'
 
 /** One finalized turn, with the dock's display label for user turns (e.g. "Review · Security"). */
-export type StoredTurn = ChatMessage & { display?: string }
+export type StoredTurn = ChatMessage & {
+  display?: string
+  /** What the question was about, e.g. "src/a.ts :10-14" or "Whole PR". */
+  ref?: string
+}
 
 /** The persistable dock state for one PR. */
 export interface ThreadState {
