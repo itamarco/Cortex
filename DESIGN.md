@@ -147,7 +147,7 @@ end-to-end — no special-casing in the UI.
 - The worker calls the Messages API with `stream: true` and the
   `anthropic-dangerous-direct-browser-access: true` header (required for an extension
   origin).
-- Default model `claude-opus-4-8`; expose a Sonnet option for cost.
+- Default model `claude-opus-5-5`; expose a Sonnet option for cost.
 - Exact current model IDs / required headers to be confirmed against the live API docs at
   build time — not hard-coded from memory.
 

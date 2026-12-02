@@ -1,7 +1,7 @@
 // Options page logic — provider toggle, API key, model. Persists to chrome.storage.local
 // via the shared settings helpers, saving each field as it changes.
 
-import { getSettings, setSettings, type Settings } from '../shared/storage'
+import { DEFAULT_SETTINGS, getSettings, setSettings, type Settings } from '../shared/storage'
 import { icon } from '../content/dock/icons'
 
 const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -58,6 +58,11 @@ async function init(): Promise<void> {
   providerEl.value = settings.provider
   apiKeyEl.value = settings.anthropicApiKey
   modelEl.value = settings.model
+  // A stored model no longer in the picker (e.g. a retired 4.x id) → move to the default.
+  if (!modelEl.value) {
+    modelEl.value = DEFAULT_SETTINGS.model
+    void save({ model: modelEl.value })
+  }
   githubPatEl.value = settings.githubPat
   syncApiKeyRelevance()
 

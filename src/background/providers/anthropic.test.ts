@@ -185,7 +185,7 @@ describe('AnthropicProvider.ask — missing key guard', () => {
 
 describe('AnthropicProvider.ask — happy path streaming', () => {
   beforeEach(async () => {
-    await seedSettings({ anthropicApiKey: 'sk-ant-key', model: 'claude-opus-4-8' })
+    await seedSettings({ anthropicApiKey: 'sk-ant-key', model: 'claude-opus-5-5' })
   })
 
   it('yields text chunks in order, then a done chunk', async () => {
@@ -387,7 +387,7 @@ describe('AnthropicProvider.ask — abort handling', () => {
 
 describe('AnthropicProvider.ask — request wiring', () => {
   it('constructs the client with the stored key, browser flag, and direct-access header', async () => {
-    await seedSettings({ anthropicApiKey: 'sk-ant-wire', model: 'claude-opus-4-8' })
+    await seedSettings({ anthropicApiKey: 'sk-ant-wire', model: 'claude-opus-5-5' })
     const ac = new AbortController()
     await collect(provider().ask(makeReq(), ac.signal))
     expect(calls.ctorOptions).toHaveLength(1)
@@ -412,11 +412,11 @@ describe('AnthropicProvider.ask — request wiring', () => {
     expect(options).toEqual({ signal: ac.signal })
   })
 
-  it('falls back to claude-opus-4-8 when the stored model is empty', async () => {
+  it('falls back to claude-opus-5-5 when the stored model is empty', async () => {
     await seedSettings({ anthropicApiKey: 'sk-ant-wire', model: '' })
     const ac = new AbortController()
     await collect(provider().ask(makeReq(), ac.signal))
-    expect(calls.streamArgs[0].params.model).toBe('claude-opus-4-8')
+    expect(calls.streamArgs[0].params.model).toBe('claude-opus-5-5')
   })
 
   it('builds messages: prior history first, then the current user turn with built content', async () => {
@@ -452,7 +452,7 @@ describe('AnthropicProvider.ask — request wiring', () => {
   })
 
   it('does not include the raw API key anywhere in the stream params', async () => {
-    await seedSettings({ anthropicApiKey: 'sk-ant-SECRET', model: 'claude-opus-4-8' })
+    await seedSettings({ anthropicApiKey: 'sk-ant-SECRET', model: 'claude-opus-5-5' })
     const ac = new AbortController()
     await collect(provider().ask(makeReq(), ac.signal))
     expect(JSON.stringify(calls.streamArgs[0].params)).not.toContain('sk-ant-SECRET')

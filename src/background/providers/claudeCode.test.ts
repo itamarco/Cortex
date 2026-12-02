@@ -579,8 +579,8 @@ describe('ClaudeCodeProvider.ask — settings model default', () => {
     })
     const ask = port.posted[0] as { type: string; model: string }
     expect(ask.type).toBe('ask')
-    // getSettings() merges over DEFAULT_SETTINGS -> 'claude-opus-4-8'.
-    expect(ask.model).toBe('claude-opus-4-8')
+    // getSettings() merges over DEFAULT_SETTINGS -> 'claude-opus-5-5'.
+    expect(ask.model).toBe('claude-opus-5-5')
   })
 
   it('uses a partially-stored settings object, still defaulting the model if absent', async () => {
@@ -590,7 +590,7 @@ describe('ClaudeCodeProvider.ask — settings model default', () => {
     const { port } = await runAsk(provider, (p) => {
       p.feedRaw({ type: 'result', is_error: false })
     })
-    expect((port.posted[0] as { model: string }).model).toBe('claude-opus-4-8')
+    expect((port.posted[0] as { model: string }).model).toBe('claude-opus-5-5')
   })
 })
 

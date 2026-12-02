@@ -21,7 +21,7 @@ describe('storage: getSettings', () => {
     expect(result).not.toBe(DEFAULT_SETTINGS)
     // Mutating the result must not corrupt the shared default.
     result.model = 'mutated'
-    expect(DEFAULT_SETTINGS.model).toBe('claude-opus-4-8')
+    expect(DEFAULT_SETTINGS.model).toBe('claude-opus-5-5')
   })
 
   it('fills missing fields from defaults while stored fields win', async () => {
@@ -79,7 +79,7 @@ describe('storage: setSettings', () => {
     expect(result).toEqual({
       provider: 'anthropic-api',
       anthropicApiKey: 'sk-new',
-      model: 'claude-opus-4-8',
+      model: 'claude-opus-5-5',
       githubPat: '',
     })
     // Persisted under the settings key with the full merged object.
@@ -141,7 +141,7 @@ describe('storage: setSettings', () => {
     expect(read).toEqual({
       provider: 'claude-code-cli',
       anthropicApiKey: '',
-      model: 'claude-opus-4-8',
+      model: 'claude-opus-5-5',
       githubPat: 'ghp_rt',
     })
   })
@@ -161,7 +161,7 @@ describe('storage: onSettingsChanged', () => {
     expect(cb).toHaveBeenCalledWith({
       provider: 'anthropic-api',
       anthropicApiKey: 'sk-evt', // from event newValue
-      model: 'claude-opus-4-8', // backfilled default
+      model: 'claude-opus-5-5', // backfilled default
       githubPat: '', // backfilled default
     })
   })
@@ -285,7 +285,7 @@ describe('storage: onSettingsChanged', () => {
     expect(cb.mock.calls[0][0]).toEqual({
       provider: 'claude-code-cli',
       anthropicApiKey: '',
-      model: 'claude-opus-4-8',
+      model: 'claude-opus-5-5',
       githubPat: '',
     })
   })
@@ -303,7 +303,7 @@ describe('storage: onSettingsChanged', () => {
     expect(captured).toEqual({
       provider: 'anthropic-api',
       anthropicApiKey: '',
-      model: 'claude-opus-4-8',
+      model: 'claude-opus-5-5',
       githubPat: 'ghp_full_obj',
     })
   })

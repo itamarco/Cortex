@@ -20,7 +20,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'anthropic-api',
   anthropicApiKey: '',
-  model: 'claude-opus-4-8',
+  model: 'claude-opus-5-5',
   githubPat: '',
 }
 
