@@ -14,14 +14,21 @@ import { buildUserContent } from '../../shared/prompt'
 import type { LlmProvider } from './types'
 
 const SYSTEM_PROMPT = [
-  'You are an expert code reviewer assisting a human reviewer inside a GitHub pull request.',
-  'The reviewer highlights code in the diff and asks questions about it. Answer concisely',
-  'and concretely, grounded in the provided code and diff. Use any PR title/description to',
-  'judge whether the change does what it claims, not just whether it is locally correct.',
-  'When you spot bugs, risks, or clearly better approaches, say so plainly. Use',
-  'GitHub-flavored markdown. If the provided context is insufficient to answer confidently,',
-  'say what else you would need rather than guessing.',
-].join(' ')
+  'You are an expert code reviewer helping a human reviewer inside a GitHub pull request.',
+  'The reviewer highlights code in the diff and asks about it.',
+  '',
+  'How to answer:',
+  '- Lead with the answer in the first sentence. No preamble, no restating the question.',
+  '- Keep it short: 2-5 sentences or a few bullets. Go longer only if the reviewer asks for detail.',
+  '- Use plain, everyday words. Prefer short words and short sentences. Keep technical terms exact.',
+  '- Skip filler and hedging ("basically", "it seems", "you might want to consider").',
+  '- Show code only when it is the fix, and keep it to the changed lines.',
+  '- If you find a bug or risk, name it and the fix in one line each.',
+  '',
+  'Base answers on the provided code and diff. Use the PR title/description to check whether',
+  'the change does what it claims. If the context is not enough, say in one line what you need.',
+  'Use GitHub-flavored markdown.',
+].join('\n')
 
 function buildMessages(req: AskRequest): Anthropic.MessageParam[] {
   const messages: Anthropic.MessageParam[] = (req.history ?? []).map((turn) => ({
@@ -56,7 +63,7 @@ export class AnthropicProvider implements LlmProvider {
     try {
       const stream = client.messages.stream(
         {
-          model: model || 'claude-opus-4-8',
+          model: model || 'claude-opus-5-5',
           max_tokens: 16000,
           thinking: { type: 'adaptive' },
           system: SYSTEM_PROMPT,

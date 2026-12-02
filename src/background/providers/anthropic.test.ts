@@ -495,12 +495,13 @@ describe('AnthropicProvider.ask — request wiring', () => {
     const ac = new AbortController()
     await collect(provider().ask(makeReq(), ac.signal))
     const system = calls.streamArgs[0].params.system as string
-    // Single space-joined string; spot-check both ends and a mid clause to pin the whole text.
-    expect(system.startsWith('You are an expert code reviewer assisting a human reviewer')).toBe(true)
-    expect(system).toContain('grounded in the provided code and diff')
-    expect(system.endsWith('rather than guessing.')).toBe(true)
-    // It is one flat string with no embedded newlines (the lines are joined with spaces).
-    expect(system).not.toContain('\n')
+    // Newline-joined: spot-check both ends and the key style rules to pin the whole text.
+    expect(system.startsWith('You are an expert code reviewer helping a human reviewer')).toBe(true)
+    expect(system).toContain('Lead with the answer in the first sentence.')
+    expect(system).toContain('Keep it short: 2-5 sentences')
+    expect(system).toContain('Use plain, everyday words.')
+    expect(system).toContain('Base answers on the provided code and diff.')
+    expect(system.endsWith('Use GitHub-flavored markdown.')).toBe(true)
   })
 
   it('passes history turns through verbatim, including assistant content, before the live turn', async () => {
